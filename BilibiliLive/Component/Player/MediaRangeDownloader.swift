@@ -1032,32 +1032,26 @@ actor MediaRangeDownloader {
                 throw MediaRangeError.unsatisfiable(total: total)
             }
         }
-        // 逐字节读取，测量有效吞吐；重复下载字节不计入有效吞吐由上层 extraBytes 区分
-        var data = Data()
-        data.reserveCapacity(Int(subrange.length))
+        // 读取响应体。逐字节循环放在 nonisolated 函数中执行：若在 actor 内迭代，
+        // 每个字节都要切回 actor 执行器，且所有并发子请求在同一 actor 上串行，
+        // 吞吐会被压到个位数 Mbps（Apple TV 上实测约 1Mbps），并连锁触发 1s 竞速与重复下载。
+        let data: Data
         do {
-            for try await byte in asyncBytes {
-                data.append(byte)
-                if Task.isCancelled {
-                    throw CancellationError()
-                }
-                // 背压：单个子区间在内存中完整组装（已受 subrangeMaxBytes 与
-                // singleRequestMemoryCap 约束），此处不做额外限流
-                if Int64(data.count) > subrange.length {
-                    await recordFailure(host: host, category: .mismatch)
-                    throw MediaRangeError.mismatch
-                }
-            }
-        } catch is CancellationError {
-            // 被取消前已传输的字节计入 extra（上游流量真实发生但未交付），
+            data = try await Self.readBody(asyncBytes, expectedLength: subrange.length)
+        } catch let error as BodyReadError {
+            // 被取消/中断前已传输的字节计入 extra（上游流量真实发生但未交付），
             // 保证诊断的冗余比例可信；取消本身不计入 CDN 健康失败。
-            addExtra(Int64(data.count))
-            throw CancellationError()
-        } catch {
-            // 传输中断前已读取的部分同样计入 extra（未交付的上游流量）
-            addExtra(Int64(data.count))
-            await recordFailure(host: host, category: .truncated)
-            throw MediaRangeError.truncated
+            addExtra(error.partialBytes)
+            switch error.reason {
+            case .cancelled:
+                throw CancellationError()
+            case .overflow:
+                await recordFailure(host: host, category: .mismatch)
+                throw MediaRangeError.mismatch
+            case .interrupted:
+                await recordFailure(host: host, category: .truncated)
+                throw MediaRangeError.truncated
+            }
         }
         // 实际数据长度校验
         guard Int64(data.count) == subrange.length else {
@@ -1066,6 +1060,39 @@ actor MediaRangeDownloader {
         }
         let transferTime = Date().timeIntervalSince(startDate)
         await recordSuccess(host: host, bytes: Int64(data.count), ttfb: ttfb, transferTime: transferTime)
+        return data
+    }
+
+    private struct BodyReadError: Error {
+        enum Reason { case cancelled, overflow, interrupted }
+        let reason: Reason
+        let partialBytes: Int64
+    }
+
+    /// 在 actor 之外收集响应体，避免逐字节的 actor 跳转与并发子请求串行化。
+    /// 取消检查按 64KiB 粒度进行；超长立即判为 mismatch。
+    private nonisolated static func readBody(_ bytes: URLSession.AsyncBytes, expectedLength: Int64) async throws -> Data {
+        var data = Data()
+        data.reserveCapacity(Int(expectedLength))
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if Int64(data.count) > expectedLength {
+                    throw BodyReadError(reason: .overflow, partialBytes: Int64(data.count))
+                }
+                if data.count & 0xFFFF == 0, Task.isCancelled {
+                    throw BodyReadError(reason: .cancelled, partialBytes: Int64(data.count))
+                }
+            }
+        } catch let error as BodyReadError {
+            throw error
+        } catch {
+            let reason: BodyReadError.Reason = Task.isCancelled || error is CancellationError ? .cancelled : .interrupted
+            throw BodyReadError(reason: reason, partialBytes: Int64(data.count))
+        }
+        if Task.isCancelled {
+            throw BodyReadError(reason: .cancelled, partialBytes: Int64(data.count))
+        }
         return data
     }
 
