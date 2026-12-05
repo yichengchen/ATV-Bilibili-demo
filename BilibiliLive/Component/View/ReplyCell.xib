@@ -20,7 +20,7 @@
                 <subviews>
                     <tvCardView contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="BbK-et-U1E" customClass="BLCardView" customModule="BilibiliLive" customModuleProvider="target">
                         <rect key="frame" x="0.0" y="0.0" width="582" height="360"/>
-                        <tvCardContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" insetsLayoutMarginsFromSafeArea="NO" id="NU3-Bt-p2n">
+                        <tvCardContentView key="contentView" opaque="NO" multipleTouchEnabled="YES" contentMode="center" insetsLayoutMarginsFromSafeArea="NO" id="NU3-Bt-p2n">
                             <rect key="frame" x="23" y="23" width="536" height="314"/>
                             <autoresizingMask key="autoresizingMask"/>
                             <subviews>
@@ -54,12 +54,6 @@
                                 <constraint firstItem="rG1-i7-Lu2" firstAttribute="top" secondItem="QAe-nh-BI1" secondAttribute="bottom" id="p2n-wK-8Mf"/>
                                 <constraint firstItem="QAe-nh-BI1" firstAttribute="leading" secondItem="NU3-Bt-p2n" secondAttribute="leading" constant="20" id="q3B-Ru-Hbx"/>
                             </constraints>
-                            <userDefinedRuntimeAttributes>
-                                <userDefinedRuntimeAttribute type="boolean" keyPath="layer.masksToBounds" value="YES"/>
-                                <userDefinedRuntimeAttribute type="number" keyPath="layer.cornerRadius">
-                                    <integer key="value" value="12"/>
-                                </userDefinedRuntimeAttribute>
-                            </userDefinedRuntimeAttributes>
                         </tvCardContentView>
                     </tvCardView>
                 </subviews>
