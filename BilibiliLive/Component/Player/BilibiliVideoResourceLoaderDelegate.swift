@@ -23,8 +23,12 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
 
     struct PlaybackInfo {
         let info: VideoPlayURLInfo.DashInfo.DashMediaInfo
-        let url: String
         let duration: Int
+    }
+
+    private struct AudioGroup {
+        let id: String
+        let media: VideoPlayURLInfo.DashInfo.DashMediaInfo
     }
 
     private var audioPlaylist = ""
@@ -42,8 +46,6 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     // example, picture-in-picture) because preferredHost is not part of the
     // media-info cache key.
     private let segmentInfoCache = SidxDownloader(maxEntries: 16)
-    private var hasAudioInMasterListAdded = false
-    private var audioRenditionIndex = 0
     private(set) var playInfo: VideoPlayURLInfo?
     private var hasSubtitle = false
     private var hasPreferSubtitleAdded = false
@@ -104,8 +106,6 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
 
     private func reset() {
         playlists.removeAll()
-        audioRenditionIndex = 0
-        hasAudioInMasterListAdded = false
         proxyAvailable = false
         proxyRegistry.removeAll()
         updateAccelerationText("")
@@ -129,7 +129,12 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         return Int(Double(average) * 1.5)
     }
 
-    private func addVideoPlayBackInfo(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, url: String, duration: Int) {
+    private func addVideoPlayBackInfo(
+        info: VideoPlayURLInfo.DashInfo.DashMediaInfo,
+        url: String,
+        duration: Int,
+        audioGroups: [AudioGroup]
+    ) {
         // 黑名单已经在 setBilibili 中过滤了，这里不需要再检查
         let subtitlePlaceHolder = hasSubtitle ? ",SUBTITLES=\"subs\"" : ""
         let isDolby = info.id == MediaQualityEnum.quality_hdr_dolby.qn
@@ -173,13 +178,21 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
             supplementCodesc = ",SUPPLEMENTAL-CODECS=\"\(supplementCodesc)\""
         }
         let streamIndexParam = playInfo?.dash.video.firstIndex(of: info).map { "&streamIndex=\($0)" } ?? ""
-        let content = """
-        #EXT-X-STREAM-INF:AUDIO="audio"\(subtitlePlaceHolder),CODECS="\(codecs)"\(supplementCodesc),RESOLUTION=\(info.width ?? 0)x\(info.height ?? 0),FRAME-RATE=\(framerate),BANDWIDTH=\(Self.peakBandwidth(forAverage: info.bandwidth)),AVERAGE-BANDWIDTH=\(info.bandwidth),VIDEO-RANGE=\(videoRange)
-        \(URLs.customDashPrefix)\(videoInfo.count)?codec=\(info.codecs)&rate=\(info.frame_rate ?? framerate)&width=\(info.width ?? 0)&host=\(URL(string: url)?.host ?? "none")&range=\(info.id)\(streamIndexParam)
+        let playlistURL = "\(URLs.customDashPrefix)\(videoInfo.count)?codec=\(info.codecs)&rate=\(info.frame_rate ?? framerate)&width=\(info.width ?? 0)&host=\(URL(string: url)?.host ?? "none")&range=\(info.id)\(streamIndexParam)"
+        let groups: [AudioGroup?] = audioGroups.isEmpty ? [nil] : audioGroups.map(Optional.some)
+        for group in groups {
+            let audioAttribute = group.map { ",AUDIO=\"\($0.id)\"" } ?? ""
+            let variantCodecs = group.map { "\(codecs),\($0.media.codecs)" } ?? codecs
+            let audioBandwidth = group?.media.bandwidth ?? 0
+            let peakBandwidth = Self.peakBandwidth(forAverage: info.bandwidth) + Self.peakBandwidth(forAverage: audioBandwidth)
+            let content = """
+            #EXT-X-STREAM-INF:CODECS="\(variantCodecs)"\(supplementCodesc)\(audioAttribute)\(subtitlePlaceHolder),RESOLUTION=\(info.width ?? 0)x\(info.height ?? 0),FRAME-RATE=\(framerate),BANDWIDTH=\(peakBandwidth),AVERAGE-BANDWIDTH=\(info.bandwidth + audioBandwidth),VIDEO-RANGE=\(videoRange)
+            \(playlistURL)
 
-        """
-        masterPlaylist.append(content)
-        videoInfo.append(PlaybackInfo(info: info, url: url, duration: duration))
+            """
+            masterPlaylist.append(content)
+        }
+        videoInfo.append(PlaybackInfo(info: info, duration: duration))
     }
 
     private func collectCDNCandidates(from video: VideoPlayURLInfo.DashInfo.DashMediaInfo?) {
@@ -204,8 +217,9 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         Logger.info("cdn candidates for qn \(video.id) (\(video.bandwidth / 1000)kbps):\n\(detail)")
     }
 
-    private func getVideoPlayList(info: PlaybackInfo) async -> String {
+    private func getVideoPlayList(info: PlaybackInfo) async -> String? {
         let sidxResult = await segmentInfoCache.sidx(from: info.info, preferredHost: preferredHost)
+        let isVideo = info.info.mime_type.hasPrefix("video/")
         let inits = info.info.segment_base.initialization.components(separatedBy: "-")
         guard let moovIdxStr = inits.last,
               let moovIdx = Int(moovIdxStr),
@@ -214,25 +228,20 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
               var offset = Int(offsetStr),
               let sidxResult = sidxResult
         else {
-            currentSegmentHost = URLComponents(string: info.url)?.host
-            return """
-            #EXTM3U
-            #EXT-X-VERSION:7
-            #EXT-X-TARGETDURATION:\(info.duration)
-            #EXT-X-MEDIA-SEQUENCE:1
-            #EXT-X-INDEPENDENT-SEGMENTS
-            #EXT-X-PLAYLIST-TYPE:VOD
-            #EXTINF:\(info.duration)
-            \(info.url)
-            #EXT-X-ENDLIST
-            """
+            Logger.warn("[cdn] 子列表不可用：流 \(info.info.id)，编码 \(info.info.codecs)，未取得有效分片索引")
+            return nil
         }
 
         // 使用 sidx 实际下载成功的 URL——它已经完成了对 CDN 可用性的探测，
         // 首选 CDN 挂掉时 segment 会整体切到探测成功的备用 URL
         let segment = sidxResult.sidx
         let segmentURL = sidxResult.url
-        currentSegmentHost = URLComponents(string: segmentURL)?.host
+        let segmentHost = URLComponents(string: segmentURL)?.host
+        if isVideo {
+            currentSegmentHost = segmentHost
+        } else {
+            Logger.info("[cdn] 音轨 \(info.info.id) 索引可用，节点 \(segmentHost ?? "-")")
+        }
         // sidx 索引字节作为跨 CDN 等价性验证的信任锚点：它是播放前已从探测
         // 成功的 URL 取回的原始字节，后续各 CDN 的同区间样本必须与之逐字节一致。
         // 锚点设置与媒体请求并发进行，先到的下载请求可能回退为双边采样，不影响正确性。
@@ -243,7 +252,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
             await downloader.setTrustAnchor(range: anchorRange, bytes: sidxResult.indexBytes)
         }
         // 代理启用且媒体已成功注册时，用本地 HTTP URL 替换 CDN 地址；
-        // 保留原 Range、分段持续时间和全部 HLS 标签。SIDX 失败回退分支保持直连。
+        // 保留原 Range、分段持续时间和全部 HLS 标签。
         let mediaURL = mediaTransportURL(for: info.info) ?? segmentURL
         var playList = """
         #EXTM3U
@@ -272,58 +281,13 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         return playList
     }
 
-    private func addAudioPlayBackInfo(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, url: String, duration: Int) {
-        guard !videoCodecBlackList.contains(info.codecs) else { return }
-        let isFirst = !hasAudioInMasterListAdded
-        let defaultStr = isFirst ? "YES" : "NO"
-
-        // 构建音轨名称
-        let bitrateKbps = info.bandwidth / 1000
-        let name = "音轨 (\(bitrateKbps)kbps)"
-
+    private func addAudioPlayBackInfo(_ group: AudioGroup, duration: Int) {
         let content = """
-        #EXT-X-MEDIA:TYPE=AUDIO,DEFAULT=\(defaultStr),AUTOSELECT=YES,GROUP-ID="audio",LANGUAGE="zh",NAME="\(name)",URI="\(URLs.customDashPrefix)\(videoInfo.count)"
-
-        """
-
-        masterPlaylist.append(content)
-
-        // 只有在真正添加音轨时才更新状态
-        hasAudioInMasterListAdded = true
-        audioRenditionIndex += 1
-        videoInfo.append(PlaybackInfo(info: info, url: url, duration: duration))
-    }
-
-    private func addAudioPlayBackInfo(codec: String, bandwidth: Int, duration: Int, url: String) {
-        let isFirst = !hasAudioInMasterListAdded
-        let defaultStr = isFirst ? "YES" : "NO"
-
-        // 构建音轨名称
-        let bitrateKbps = bandwidth / 1000
-        let name = "音轨 (\(bitrateKbps)kbps)"
-
-        let content = """
-        #EXT-X-MEDIA:TYPE=AUDIO,DEFAULT=\(defaultStr),AUTOSELECT=YES,GROUP-ID="audio",LANGUAGE="zh",NAME="\(name)",URI="\(URLs.customPrefix)\(playlists.count)"
+        #EXT-X-MEDIA:TYPE=AUDIO,DEFAULT=YES,AUTOSELECT=YES,GROUP-ID="\(group.id)",LANGUAGE="zh",NAME="中文",URI="\(URLs.customDashPrefix)\(videoInfo.count)"
 
         """
         masterPlaylist.append(content)
-
-        // 只有在真正添加音轨时才更新状态
-        hasAudioInMasterListAdded = true
-        audioRenditionIndex += 1
-
-        let playList = """
-        #EXTM3U
-        #EXT-X-VERSION:6
-        #EXT-X-TARGETDURATION:\(duration)
-        #EXT-X-INDEPENDENT-SEGMENTS
-        #EXT-X-MEDIA-SEQUENCE:1
-        #EXT-X-PLAYLIST-TYPE:VOD
-        #EXTINF:\(duration)
-        \(url)
-        #EXT-X-ENDLIST
-        """
-        playlists.append(playList)
+        videoInfo.append(PlaybackInfo(info: group.media, duration: duration))
     }
 
     private func addSubtitleData(lang: String, name: String, duration: Int, url: String) {
@@ -439,35 +403,28 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
 
         collectCDNCandidates(from: videos.first)
 
-        // 添加所有 CDN 节点的 URL，让 AVPlayer 自动选择最快的
-        // 这样可以解决单个 CDN 节点速度慢的问题
-        for video in videos {
-            for url in video.playableURLs {
-                addVideoPlayBackInfo(info: video, url: url, duration: info.dash.duration)
-            }
-        }
-
+        let regularAudio = info.dash.audio ?? []
+        let losslessAudio: [VideoPlayURLInfo.DashInfo.DashMediaInfo]
         if Settings.losslessAudio {
-            if let audios = info.dash.dolby?.audio {
-                // 只添加第一个杜比音频流的第一个 URL
-                if let firstAudio = audios.first,
-                   let firstUrl = BVideoUrlUtils.sortUrls(base: firstAudio.base_url, backup: firstAudio.backup_url).first
-                {
-                    addAudioPlayBackInfo(info: firstAudio, url: firstUrl, duration: info.dash.duration)
-                }
-            } else if let audio = info.dash.flac?.audio,
-                      let firstUrl = audio.playableURLs.first
-            {
-                // 只添加第一个 FLAC 音频 URL
-                addAudioPlayBackInfo(info: audio, url: firstUrl, duration: info.dash.duration)
-            }
+            losslessAudio = (info.dash.dolby?.audio ?? []) + [info.dash.flac?.audio].compactMap { $0 }
+        } else {
+            losslessAudio = []
         }
 
-        // 只添加第一个普通音频流的第一个 URL
-        if let firstAudio = info.dash.audio?.first,
-           let firstUrl = firstAudio.playableURLs.first
-        {
-            addAudioPlayBackInfo(info: firstAudio, url: firstUrl, duration: info.dash.duration)
+        var seenAudio = Set<VideoPlayURLInfo.DashInfo.DashMediaInfo>()
+        let audioGroups = (losslessAudio + regularAudio)
+            .filter { !videoCodecBlackList.contains($0.codecs) && seenAudio.insert($0).inserted }
+            .enumerated()
+            .map { AudioGroup(id: "audio-\($0.offset)", media: $0.element) }
+
+        // 每条 DASH 视频流只有一个媒体列表。各音频组复用该 URI，CDN 由资源加载器选择。
+        for video in videos {
+            if let url = video.playableURLs.first {
+                addVideoPlayBackInfo(info: video, url: url, duration: info.dash.duration, audioGroups: audioGroups)
+            }
+        }
+        for group in audioGroups {
+            addAudioPlayBackInfo(group, duration: info.dash.duration)
         }
 
         if hasSubtitle || transportMode != .direct {
@@ -495,13 +452,13 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         }
 
         // i-frame
-        if let video = videos.last, let url = video.playableURLs.first {
+        if let video = videos.last, !video.playableURLs.isEmpty {
             let media = """
             #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=\(Self.peakBandwidth(forAverage: video.bandwidth)),RESOLUTION=\(video.width!)x\(video.height!),URI="\(URLs.customDashPrefix)\(videoInfo.count)"
 
             """
             masterPlaylist.append(media)
-            videoInfo.append(PlaybackInfo(info: video, url: url, duration: info.dash.duration))
+            videoInfo.append(PlaybackInfo(info: video, duration: info.dash.duration))
         }
 
         masterPlaylist.append("\n#EXT-X-ENDLIST\n")
@@ -510,7 +467,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     }
 
     func prewarmPrimaryVideoIndex() async {
-        guard let firstVideo = videoInfo.first else { return }
+        guard let firstVideo = videoInfo.first, firstVideo.info.mime_type.hasPrefix("video/") else { return }
         _ = await segmentInfoCache.sidx(from: firstVideo.info, preferredHost: preferredHost)
     }
 
@@ -569,7 +526,16 @@ private extension BilibiliVideoResourceLoaderDelegate {
         if urlStr.hasPrefix(URLs.customDashPrefix), let index = Int(customUrl.lastPathComponent) {
             let info = videoInfo[index]
             Task {
-                report(loadingRequest, content: await getVideoPlayList(info: info))
+                if let playlist = await getVideoPlayList(info: info) {
+                    report(loadingRequest, content: playlist)
+                } else {
+                    // 让 HLS 将这次加载识别为子列表暂不可用，并尝试其他变体。
+                    loadingRequest.response = HTTPURLResponse(url: customUrl,
+                                                              statusCode: 503,
+                                                              httpVersion: nil,
+                                                              headerFields: nil)
+                    loadingRequest.finishLoading()
+                }
             }
         }
         if urlStr.hasPrefix(URLs.customSubtitlePrefix) {
