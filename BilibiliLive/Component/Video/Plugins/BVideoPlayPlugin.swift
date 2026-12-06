@@ -695,9 +695,6 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
               let playerVC
         else { return }
         let playerItem = AVPlayerItem(asset: asset)
-        if Settings.losslessAudio {
-            playerItem.variantPreferences.insert(.scalabilityToLosslessAudio)
-        }
 
         // 设置 preferredPeakBitRate 为一个很高的值，让 AVPlayer 优先选择高码率流
         // 0 表示无限制，让 AVPlayer 根据网络条件自动选择最高可用码率
