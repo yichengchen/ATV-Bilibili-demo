@@ -139,11 +139,12 @@ final class VideoSequenceProvider {
 
     func moveNext() async -> PlayInfo? {
         await prefetchMoreIfNeeded()
-        guard hasNext else { return nil }
+        guard !Task.isCancelled, hasNext else { return nil }
         clearTemporaryOverrides()
         currentIndex += 1
+        let next = playSeq[currentIndex]
         await prefetchMoreIfNeeded()
-        return playSeq[currentIndex]
+        return next
     }
 
     func prefetchMoreIfNeeded() async {
@@ -153,22 +154,6 @@ final class VideoSequenceProvider {
 }
 
 class VideoPlayerViewController: CommonPlayerViewController {
-    enum AutoTriggeredInfoAction: String {
-        case previous
-        case next
-
-        init?(title: String) {
-            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedTitle.contains("上一条") {
-                self = .previous
-            } else if trimmedTitle.contains("下一条") {
-                self = .next
-            } else {
-                return nil
-            }
-        }
-    }
-
     var data: VideoDetail? {
         didSet { viewModel.useInitialVideoDetail(data) }
     }
@@ -189,7 +174,7 @@ class VideoPlayerViewController: CommonPlayerViewController {
     private var currentRetryKey: String
     private var hasRetriedCurrentItem = false
     private var isStopping = false
-    private var pendingAutoTriggeredInfoActionKey: String?
+    private var feedNavigationTask: Task<Void, Never>?
 
     init(playInfo: PlayInfo,
          playMode: VideoPlayerMode = .regular,
@@ -255,27 +240,10 @@ class VideoPlayerViewController: CommonPlayerViewController {
         }
 
         if playMode == .feedFlow {
-            // 添加双击上方向键切回上一条视频的全局手势拦截 (作为面板“上一条”被折叠的补偿方案)
-            let doubleUpTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleUpTap))
-            doubleUpTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.upArrow.rawValue)]
-            doubleUpTap.numberOfTapsRequired = 2
-            view.addGestureRecognizer(doubleUpTap)
-
-            let doubleDownTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleDownTap))
-            doubleDownTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.downArrow.rawValue)]
-            doubleDownTap.numberOfTapsRequired = 2
-            view.addGestureRecognizer(doubleDownTap)
-
-            NotificationCenter.default.addObserver(self,
-                                                   selector: #selector(handleInfoActionFocusedNotification(_:)),
-                                                   name: UICollectionViewCell.infoActionFocusedNotification,
-                                                   object: nil)
-            if #available(tvOS 11.0, *) {
-                NotificationCenter.default.addObserver(self,
-                                                       selector: #selector(handleSystemFocusUpdate(_:)),
-                                                       name: UIFocusSystem.didUpdateNotification,
-                                                       object: nil)
-            }
+            let press = FeedNavigationPressRecognizer(target: self, action: #selector(handleFeedNavigationPress(_:)))
+            press.allowedPressTypes = [UIPress.PressType.upArrow, .downArrow].map { NSNumber(value: $0.rawValue) }
+            press.delegate = self
+            view.addGestureRecognizer(press)
         }
 
         viewModel.load()
@@ -328,13 +296,13 @@ class VideoPlayerViewController: CommonPlayerViewController {
             currentRetryKey = info.sequenceKey
             hasRetriedCurrentItem = false
         }
-        pendingAutoTriggeredInfoActionKey = nil
         onPlayInfoChanged?(info)
     }
 
     private func stopAsyncWork() {
         guard !isStopping else { return }
         isStopping = true
+        feedNavigationTask?.cancel()
         neighborPreloadTask?.cancel()
         neighborPreloadTask = nil
         viewModel.cancelLoading()
@@ -392,148 +360,63 @@ class VideoPlayerViewController: CommonPlayerViewController {
         detailVC.present(from: self, direatlyEnterVideo: false)
     }
 
-    @objc private func handleDoubleUpTap() {
-        guard playMode == .feedFlow else { return }
-        Logger.debug("[FeedFlow] 捕获双击上键，准备切换至上一条")
-        Task { [weak self] in
-            guard let self else { return }
-            _ = await self.viewModel.playPreviousFromSequence()
-        }
+    private var canNavigateFeedWithRemote: Bool {
+        playMode == .feedFlow && presentingViewController != nil && view.window != nil &&
+            !isStopping && !isBeingDismissed && presentedViewController == nil &&
+            isPlayingWithHiddenTransportBar
     }
 
-    @objc private func handleDoubleDownTap() {
-        guard playMode == .feedFlow else { return }
-        Logger.debug("[FeedFlow] 捕获双击下键，准备切换至下一条")
-        Task { [weak self] in
-            guard let self else { return }
-            _ = await self.viewModel.playNextFromSequence()
-        }
-    }
-
-    @available(tvOS 11.0, *)
-    @objc private func handleSystemFocusUpdate(_ note: Notification) {
-        guard playMode == .feedFlow,
-              let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext,
-              let nextView = context.nextFocusedView
+    @objc private func handleFeedNavigationPress(_ gesture: FeedNavigationPressRecognizer) {
+        guard gesture.state == .began, let direction = gesture.direction,
+              canNavigateFeedWithRemote, feedNavigationTask == nil
         else { return }
 
-        installAVInfoPanelHookIfNeeded(for: nextView)
-        #if DEBUG
-            Logger.debug("[FocusDiag] 焦点落在了类: \(type(of: nextView))")
-            let dumpResult = dumpViewHierarchy(nextView, depth: 0)
-            Logger.debug("[FocusDiag] 子视图结构:\n\(dumpResult)")
-        #endif
-    }
-
-    #if DEBUG
-        private func dumpViewHierarchy(_ view: UIView, depth: Int) -> String {
-            guard depth < 6 else { return "" }
-            let indent = String(repeating: "  ", count: depth)
-            var result = "\(indent)- \(type(of: view))"
-            if let label = view as? UILabel {
-                result += " text: '\(label.text ?? "")' attr: '\(label.attributedText?.string ?? "")'"
-            } else if let btn = view as? UIButton {
-                result += " title: '\(btn.title(for: .normal) ?? "")'"
-            }
-            result += "\n"
-            for subview in view.subviews {
-                result += dumpViewHierarchy(subview, depth: depth + 1)
-            }
-            return result
-        }
-    #endif
-
-    private func installAVInfoPanelHookIfNeeded(for view: UIView) {
-        guard containsAVInfoPanelHierarchy(from: view) else { return }
-        guard AVInfoPanelCollectionViewThumbnailCellHook.start(),
-              let title = extractInfoActionTitle(from: view)
-        else { return }
-        handleFocusedInfoAction(title: title)
-    }
-
-    private func containsAVInfoPanelHierarchy(from view: UIView) -> Bool {
-        var currentView: UIView? = view
-        var remainingDepth = 8
-
-        while let ancestorView = currentView, remainingDepth > 0 {
-            if NSStringFromClass(type(of: ancestorView)).contains("AVInfoPanel") {
-                return true
-            }
-            remainingDepth -= 1
-            currentView = ancestorView.superview
-        }
-
-        return false
-    }
-
-    private func extractInfoActionTitle(from view: UIView) -> String? {
-        var currentView: UIView? = view
-        var remainingDepth = 8
-
-        while let candidate = currentView, remainingDepth > 0 {
-            if let title = matchingInfoActionTitle(in: candidate, maxDepth: 0) {
-                return title
-            }
-            let isActionContainer = candidate is UICollectionViewCell ||
-                NSStringFromClass(type(of: candidate)).contains("AVInfoPanel")
-            if isActionContainer,
-               let title = matchingInfoActionTitle(in: candidate, maxDepth: 4)
-            {
-                return title
-            }
-            remainingDepth -= 1
-            currentView = candidate.superview
-        }
-        return nil
-    }
-
-    private func matchingInfoActionTitle(in view: UIView, maxDepth: Int) -> String? {
-        let titles: [String?]
-        if let label = view as? UILabel {
-            titles = [label.text, label.attributedText?.string, label.accessibilityLabel]
-        } else if let button = view as? UIButton {
-            titles = [button.title(for: .focused), button.title(for: .normal), button.accessibilityLabel]
-        } else {
-            titles = [view.accessibilityLabel]
-        }
-        if let title = titles.compactMap({ $0 }).first(where: { AutoTriggeredInfoAction(title: $0) != nil }) {
-            return title
-        }
-        guard maxDepth > 0 else { return nil }
-        for subview in view.subviews {
-            if let title = matchingInfoActionTitle(in: subview, maxDepth: maxDepth - 1) {
-                return title
-            }
-        }
-        return nil
-    }
-
-    @objc private func handleInfoActionFocusedNotification(_ note: Notification) {
-        guard let title = note.userInfo?["title"] as? String else { return }
-        handleFocusedInfoAction(title: title)
-    }
-
-    private func handleFocusedInfoAction(title: String) {
-        guard playMode == .feedFlow,
-              let action = AutoTriggeredInfoAction(title: title)
-        else { return }
-
-        let actionKey = "\(currentPlayInfo.sequenceKey)::\(action.rawValue)"
-        guard pendingAutoTriggeredInfoActionKey != actionKey else { return }
-        pendingAutoTriggeredInfoActionKey = actionKey
-
-        Task { [weak self] in
+        feedNavigationTask = Task { [weak self] in
             guard let self else { return }
-            let didTrigger: Bool
-            switch action {
-            case .previous:
-                didTrigger = await self.viewModel.playPreviousFromSequence()
-            case .next:
-                didTrigger = await self.viewModel.playNextFromSequence()
-            }
-            if !didTrigger, self.pendingAutoTriggeredInfoActionKey == actionKey {
-                self.pendingAutoTriggeredInfoActionKey = nil
+            defer { self.feedNavigationTask = nil }
+
+            if direction == .downArrow {
+                _ = await self.viewModel.playNextFromSequence()
+            } else {
+                _ = await self.viewModel.playPreviousFromSequence()
             }
         }
+    }
+}
+
+extension VideoPlayerViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_: UIGestureRecognizer) -> Bool {
+        canNavigateFeedWithRemote
+    }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldReceive _: UIPress) -> Bool {
+        canNavigateFeedWithRemote
+    }
+}
+
+private final class FeedNavigationPressRecognizer: UIGestureRecognizer {
+    private(set) var direction: UIPress.PressType?
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        guard state == .possible,
+              let press = presses.first(where: { $0.type == .upArrow || $0.type == .downArrow })
+        else { return }
+        direction = press.type
+        state = .began
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        // Remain active until the direction that started the gesture is released.
+        guard state == .began, let direction, presses.contains(where: { $0.type == direction }) else { return }
+        state = .ended
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        state = .cancelled
+    }
+
+    override func reset() {
+        super.reset()
+        direction = nil
     }
 }
