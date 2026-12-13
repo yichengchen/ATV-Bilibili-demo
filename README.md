@@ -39,6 +39,8 @@
 
 从 https://github.com/yichengchen/ATV-Bilibili-demo/releases/tag/nightly 获取基于最新代码构建的
 
+- 支持在 macOS / Windows 上通过 [BeamIPA](https://beamipa.app/install?repo=yichengchen/ATV-Bilibili-demo) 一键无线签名并安装到 Apple TV（PIN 无线配对，无需 Xcode）
+
 ### Links
 
 - App Icon [【22娘×33娘】亲爱的UP主，你怎么还在咕咕咕？](https://www.bilibili.com/video/BV1AB4y1k7em)
