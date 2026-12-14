@@ -83,6 +83,7 @@ class LoginViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         qrcodeImageView.image = nil
+        oauthKey = ""
         stopValidationTimer()
     }
 
@@ -131,6 +132,7 @@ class LoginViewController: UIViewController {
 
     func initValidation() {
         timer?.invalidate()
+        oauthKey = ""
         ApiRequest.requestLoginQR { [weak self] code, url in
             guard let self else { return }
             let image = self.generateQRCode(from: url)
@@ -163,19 +165,19 @@ class LoginViewController: UIViewController {
     }
 
     func loopValidation() {
-        ApiRequest.verifyLoginQR(code: oauthKey) {
-            [weak self] state in
-            guard let self = self else { return }
+        let code = oauthKey
+        guard !code.isEmpty else { return }
+        ApiRequest.verifyLoginQR(code: code) { [weak self] state in
+            guard let self, self.oauthKey == code else { return }
             switch state {
             case .expire:
                 self.initValidation()
             case .waiting:
                 break
             case let .success(token, cookies):
-                print(token)
-                AccountManager.shared.registerAccount(token: token, cookies: cookies) { [weak self] _ in
-                    self?.didValidationSuccess()
-                }
+                self.oauthKey = ""
+                AccountManager.shared.registerAccount(token: token, cookies: cookies)
+                self.didValidationSuccess()
             case .fail:
                 break
             }

@@ -23,7 +23,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         AccountManager.shared.bootstrap()
         BiliBiliUpnpDMR.shared.start()
         URLSession.shared.configuration.headers.add(.userAgent("BiLiBiLi AppleTV Client/1.0.0 (github/yichengchen/ATV-Bilibili-live-demo)"))
-        WebRequest.requestIndex()
         return true
     }
 

@@ -64,21 +64,21 @@ class CookieHandler {
         cookies.compactMap { $0.makeHTTPCookie() }.forEach { cookieStorage.setCookie($0) }
     }
 
-    func backupCookies() {
-        AccountManager.shared.syncActiveAccountCookies()
-    }
-
     func removeCookie() {
         for cookie in cookieStorage.cookies ?? [] {
             cookieStorage.deleteCookie(cookie)
         }
     }
 
-    func saveCookie(list: [HTTPCookie], syncWithAccount: Bool = true) {
-        removeCookie()
-        list.forEach({ cookieStorage.setCookie($0) })
-        if syncWithAccount {
-            backupCookies()
+    func mergeCookies(_ cookies: [HTTPCookie], replacingExisting: Bool = true) {
+        for cookie in cookies {
+            if !replacingExisting,
+               cookieStorage.cookies?.contains(where: {
+                   $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
+               }) == true {
+                continue
+            }
+            cookieStorage.setCookie(cookie)
         }
     }
 
