@@ -194,28 +194,10 @@ enum WebRequest {
         }
     }
 
-    // Keep the existing homepage bootstrap, but isolate its HTTP cookie writes.
-    // Only AccountManager can commit the result to the active account.
-    static func requestIndex(cookies: [StoredCookie]) async -> [HTTPCookie] {
-        let url = URL(string: "https://www.bilibili.com")!
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 10
-        guard let storage = configuration.httpCookieStorage else { return [] }
-        storage.setCookies(cookies.compactMap { $0.makeHTTPCookie() }, for: url, mainDocumentURL: url)
-        let initialCookies = storage.cookies(for: url) ?? []
-
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        var request = URLRequest(url: url)
-        request.setValue(Keys.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(Keys.referer, forHTTPHeaderField: "Referer")
-        guard let (_, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            return []
-        }
-        return (storage.cookies(for: url) ?? []).filter { cookie in
-            !initialCookies.contains { $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path }
+    static func requestIndex(completion: (() -> Void)? = nil) {
+        requestData(url: "https://www.bilibili.com") { _ in
+            CookieHandler.shared.backupCookies()
+            completion?()
         }
     }
 

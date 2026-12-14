@@ -52,11 +52,9 @@ class LoginViewController: UIViewController {
         return label
     }()
 
-    private static let scanInstructions = "1 请打开BiliBili官方手机客户端扫码登录\n\n2. 如果登录失败尝试点击重新生成二维码"
-
     private let guideLabel: UILabel = {
         let label = UILabel()
-        label.text = LoginViewController.scanInstructions
+        label.text = "1 请打开BiliBili官方手机客户端扫码登录\n\n2. 如果登录失败尝试点击重新生成二维码"
         label.font = UIFont.preferredFont(forTextStyle: .headline)
         label.numberOfLines = 0
         label.lineBreakMode = .byTruncatingTail
@@ -67,7 +65,6 @@ class LoginViewController: UIViewController {
     var currentLevel: Int = 0, finalLevel: Int = 200
     var timer: Timer?
     var oauthKey: String = ""
-    private var finishLoginTask: Task<Void, Never>?
 
     static func create() -> LoginViewController {
         LoginViewController()
@@ -85,10 +82,7 @@ class LoginViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        finishLoginTask?.cancel()
-        finishLoginTask = nil
         qrcodeImageView.image = nil
-        oauthKey = ""
         stopValidationTimer()
     }
 
@@ -136,12 +130,9 @@ class LoginViewController: UIViewController {
     }
 
     func initValidation() {
-        guard finishLoginTask == nil else { return }
-        stopValidationTimer()
-        oauthKey = ""
-        guideLabel.text = Self.scanInstructions
+        timer?.invalidate()
         ApiRequest.requestLoginQR { [weak self] code, url in
-            guard let self, self.finishLoginTask == nil else { return }
+            guard let self else { return }
             let image = self.generateQRCode(from: url)
             self.qrcodeImageView.image = image
             self.oauthKey = code
@@ -168,46 +159,27 @@ class LoginViewController: UIViewController {
     func didValidationSuccess() {
         qrcodeImageView.image = nil
         AppDelegate.shared.showTabBar()
-        stopValidationTimer()
     }
 
     func loopValidation() {
-        let code = oauthKey
-        guard !code.isEmpty else { return }
-        ApiRequest.verifyLoginQR(code: code) { [weak self] state in
-            guard let self, self.oauthKey == code else { return }
+        ApiRequest.verifyLoginQR(code: oauthKey) {
+            [weak self] state in
+            guard let self = self else { return }
             switch state {
             case .expire:
                 self.initValidation()
             case .waiting:
                 break
             case let .success(token, cookies):
-                self.finishLogin(token: token, cookies: cookies)
+                self.stopValidationTimer()
+                AccountManager.shared.registerAccount(token: token, cookies: cookies) { [weak self] _ in
+                    WebRequest.requestIndex {
+                        self?.didValidationSuccess()
+                    }
+                }
             case .fail:
                 break
             }
-        }
-    }
-
-    private func finishLogin(token: LoginToken, cookies: [HTTPCookie]) {
-        oauthKey = ""
-        stopValidationTimer()
-        qrcodeImageView.image = nil
-        guideLabel.text = "登录成功，正在初始化…"
-        let accounts = AccountManager.shared
-        accounts.registerAccount(token: token, cookies: cookies)
-        finishLoginTask = Task { @MainActor [weak self] in
-            do {
-                try await accounts.waitForWebSession()
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                self.finishLoginTask = nil
-                self.initValidation()
-                return
-            }
-            guard let self, !Task.isCancelled else { return }
-            self.finishLoginTask = nil
-            self.didValidationSuccess()
         }
     }
 

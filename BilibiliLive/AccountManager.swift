@@ -24,10 +24,6 @@ final class AccountManager {
 
     private var storedAccounts: [Account] = []
     private var activeMID: Int?
-    // Changes even when the user switches away and back to the same UID.
-    private(set) var sessionRevision = UUID()
-    private var webStartup: Task<Void, Never>?
-    private var refreshingRevision: UUID?
 
     private init() {
         loadFromStorage()
@@ -52,76 +48,74 @@ final class AccountManager {
             persistActiveMID()
         }
         applyActiveAccountCookies()
-        startWebSession()
     }
 
-    func registerAccount(token: LoginToken, cookies: [HTTPCookie]) {
-        let profile = storedAccounts.first(where: { $0.profile.mid == token.mid })?.profile
-            ?? Profile(mid: token.mid, username: "UID \(token.mid)", avatar: "")
-        let account = Account(token: token,
-                              profile: profile,
-                              cookies: cookies.map(StoredCookie.init),
-                              lastActiveAt: Date())
-        upsert(account: account)
-        setActiveAccount(mid: token.mid)
-        refreshActiveAccountProfile()
+    func registerAccount(token: LoginToken, cookies: [HTTPCookie], completion: @escaping (Account) -> Void) {
+        let storedCookies = cookies.map(StoredCookie.init)
+        fetchProfile(using: token) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let profile: Profile
+                switch result {
+                case let .success(json):
+                    profile = Profile(mid: json["mid"].intValue,
+                                      username: json["uname"].stringValue,
+                                      avatar: json["face"].stringValue)
+                case .failure:
+                    profile = Profile(mid: token.mid,
+                                      username: "UID \(token.mid)",
+                                      avatar: "")
+                }
+                var newAccount = Account(token: token,
+                                         profile: profile,
+                                         cookies: storedCookies,
+                                         lastActiveAt: Date())
+                self.upsert(account: newAccount)
+                self.setActiveAccount(mid: newAccount.profile.mid, applyingCookies: false, notify: false)
+                self.updateAccount(mid: newAccount.profile.mid) { account in
+                    account.cookies = storedCookies
+                    account.lastActiveAt = Date()
+                    newAccount = account
+                }
+                self.applyActiveAccountCookies()
+                self.persistAll()
+                self.notifyChange()
+                completion(newAccount)
+            }
+        }
     }
 
     func setActiveAccount(_ account: Account) {
         setActiveAccount(mid: account.profile.mid)
     }
 
-    func setActiveAccount(mid: Int) {
+    func setActiveAccount(mid: Int, applyingCookies: Bool = true, notify: Bool = true) {
         guard storedAccounts.contains(where: { $0.profile.mid == mid }) else { return }
-        invalidateSession()
         activeMID = mid
+        persistActiveMID()
         updateAccount(mid: mid) { account in
             account.lastActiveAt = Date()
         }
-        applyActiveAccountCookies()
+        if applyingCookies {
+            applyActiveAccountCookies()
+        }
         persistAll()
-        startWebSession()
-        notifyChange()
+        if notify {
+            notifyChange()
+        }
     }
 
-    func beginRefresh() -> (revision: UUID, token: LoginToken)? {
-        guard let token = activeAccount?.token, refreshingRevision == nil else { return nil }
-        refreshingRevision = sessionRevision
-        return (sessionRevision, token)
-    }
-
-    func finishRefresh(revision: UUID) {
-        if refreshingRevision == revision { refreshingRevision = nil }
-    }
-
-    func isCurrentSession(_ revision: UUID, token: LoginToken) -> Bool {
-        revision == sessionRevision && activeAccount?.token == token
-    }
-
-    func applyRefresh(token: LoginToken, cookies: [HTTPCookie], replacing previousToken: LoginToken, revision: UUID) {
-        guard isCurrentSession(revision, token: previousToken),
-              token.mid == previousToken.mid, let mid = activeMID else { return }
-
-        // Refresh updates this account's login cookies, not its entire web session.
-        let jar = CookieHandler.shared
-        jar.mergeCookies(cookies)
-        let snapshot = jar.currentStoredCookies()
+    func updateActiveAccount(token: LoginToken, cookies: [HTTPCookie]? = nil) {
+        guard let mid = activeAccount?.profile.mid else { return }
         updateAccount(mid: mid) { account in
             account.token = token
-            account.cookies = snapshot
             account.lastActiveAt = Date()
+            if let cookies {
+                account.cookies = cookies.map(StoredCookie.init)
+            }
         }
         persistAll()
         notifyChange()
-    }
-
-    @MainActor
-    func waitForWebSession() async throws {
-        guard isLoggedIn else { throw CancellationError() }
-        let revision = sessionRevision
-        await webStartup?.value
-        guard revision == sessionRevision else { throw CancellationError() }
-        try Task.checkCancellation()
     }
 
     func updateActiveProfile(username: String, avatar: String) {
@@ -135,11 +129,9 @@ final class AccountManager {
     }
 
     func refreshActiveAccountProfile() {
-        guard let token = activeAccount?.token else { return }
-        let revision = sessionRevision
-        WebRequest.requestLoginInfo(accessKey: token.accessToken) { [weak self] result in
+        fetchProfile { [weak self] result in
             DispatchQueue.main.async {
-                guard let self, self.sessionRevision == revision else { return }
+                guard let self else { return }
                 switch result {
                 case let .success(json):
                     self.updateActiveProfile(username: json["uname"].stringValue,
@@ -166,7 +158,6 @@ final class AccountManager {
         persistAccounts()
         let removedActive = activeMID == account.profile.mid
         if removedActive {
-            invalidateSession()
             activeMID = nil
             persistActiveMID()
             if let next = storedAccounts.sorted(by: { $0.lastActiveAt > $1.lastActiveAt }).first {
@@ -182,7 +173,6 @@ final class AccountManager {
     }
 
     func removeAllAccounts() {
-        invalidateSession()
         storedAccounts.removeAll()
         persistAccounts()
         activeMID = nil
@@ -198,24 +188,8 @@ final class AccountManager {
 
     // MARK: - Private helpers
 
-    private func invalidateSession() {
-        sessionRevision = UUID()
-        refreshingRevision = nil
-        webStartup?.cancel()
-        webStartup = nil
-    }
-
-    private func startWebSession() {
-        guard isLoggedIn else { return }
-        let revision = sessionRevision
-        let cookies = CookieHandler.shared.currentStoredCookies()
-        webStartup = Task { @MainActor [weak self] in
-            let issuedCookies = await WebRequest.requestIndex(cookies: cookies)
-            guard let self, !Task.isCancelled, self.sessionRevision == revision else { return }
-            // A startup response cannot replace cookies already installed by a refresh.
-            CookieHandler.shared.mergeCookies(issuedCookies, replacingExisting: false)
-            self.syncActiveAccountCookies()
-        }
+    private func fetchProfile(using token: LoginToken? = nil, completion: @escaping (Result<JSON, RequestError>) -> Void) {
+        WebRequest.requestLoginInfo(accessKey: token?.accessToken, complete: completion)
     }
 
     private func applyActiveAccountCookies() {
