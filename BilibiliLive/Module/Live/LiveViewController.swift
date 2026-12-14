@@ -123,7 +123,6 @@ extension WebRequest.EndPoint {
 
 extension WebRequest {
     static func requestLiveRoom(page: Int) async throws -> [LiveRoom] {
-        try await AccountManager.shared.waitForWebSession()
         struct Resp: Codable {
             let rooms: [LiveRoom]
         }
@@ -132,7 +131,6 @@ extension WebRequest {
     }
 
     static func requestAreaLiveRoom(area: Int, page: Int) async throws -> [AreaLiveRoom] {
-        try await AccountManager.shared.waitForWebSession()
         struct Resp: Codable {
             let list: [AreaLiveRoom]
         }
@@ -142,7 +140,6 @@ extension WebRequest {
     }
 
     static func requestHotLiveRoom(page: Int) async throws -> [AreaLiveRoom] {
-        try await AccountManager.shared.waitForWebSession()
         struct Resp: Codable {
             let list: [AreaLiveRoom]
         }
@@ -152,7 +149,6 @@ extension WebRequest {
     }
 
     static func requestRecommandLiveRoom(page: Int) async throws -> [AreaLiveRoom] {
-        try await AccountManager.shared.waitForWebSession()
         struct Resp: Codable {
             let list: [AreaLiveRoom]
         }

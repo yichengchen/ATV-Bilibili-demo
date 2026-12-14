@@ -52,9 +52,11 @@ class LoginViewController: UIViewController {
         return label
     }()
 
+    private static let scanInstructions = "1 请打开BiliBili官方手机客户端扫码登录\n\n2. 如果登录失败尝试点击重新生成二维码"
+
     private let guideLabel: UILabel = {
         let label = UILabel()
-        label.text = "1 请打开BiliBili官方手机客户端扫码登录\n\n2. 如果登录失败尝试点击重新生成二维码"
+        label.text = LoginViewController.scanInstructions
         label.font = UIFont.preferredFont(forTextStyle: .headline)
         label.numberOfLines = 0
         label.lineBreakMode = .byTruncatingTail
@@ -65,6 +67,7 @@ class LoginViewController: UIViewController {
     var currentLevel: Int = 0, finalLevel: Int = 200
     var timer: Timer?
     var oauthKey: String = ""
+    private var finishLoginTask: Task<Void, Never>?
 
     static func create() -> LoginViewController {
         LoginViewController()
@@ -82,6 +85,8 @@ class LoginViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        finishLoginTask?.cancel()
+        finishLoginTask = nil
         qrcodeImageView.image = nil
         oauthKey = ""
         stopValidationTimer()
@@ -131,10 +136,12 @@ class LoginViewController: UIViewController {
     }
 
     func initValidation() {
-        timer?.invalidate()
+        guard finishLoginTask == nil else { return }
+        stopValidationTimer()
         oauthKey = ""
+        guideLabel.text = Self.scanInstructions
         ApiRequest.requestLoginQR { [weak self] code, url in
-            guard let self else { return }
+            guard let self, self.finishLoginTask == nil else { return }
             let image = self.generateQRCode(from: url)
             self.qrcodeImageView.image = image
             self.oauthKey = code
@@ -175,12 +182,32 @@ class LoginViewController: UIViewController {
             case .waiting:
                 break
             case let .success(token, cookies):
-                self.oauthKey = ""
-                AccountManager.shared.registerAccount(token: token, cookies: cookies)
-                self.didValidationSuccess()
+                self.finishLogin(token: token, cookies: cookies)
             case .fail:
                 break
             }
+        }
+    }
+
+    private func finishLogin(token: LoginToken, cookies: [HTTPCookie]) {
+        oauthKey = ""
+        stopValidationTimer()
+        qrcodeImageView.image = nil
+        guideLabel.text = "登录成功，正在初始化…"
+        let accounts = AccountManager.shared
+        accounts.registerAccount(token: token, cookies: cookies)
+        finishLoginTask = Task { @MainActor [weak self] in
+            do {
+                try await accounts.waitForWebSession()
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.finishLoginTask = nil
+                self.initValidation()
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.finishLoginTask = nil
+            self.didValidationSuccess()
         }
     }
 
