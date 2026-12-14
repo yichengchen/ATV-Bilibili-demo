@@ -18,6 +18,14 @@ class CommonPlayerViewController: UIViewController {
     private var playbackStalledObserver: Any?
     private var isEnd = false
     private var isRestoringFromPip = false
+    private var isTransportBarVisible = false
+
+    var isPlayingWithHiddenTransportBar: Bool {
+        playerVC.player?.timeControlStatus == .playing &&
+            !isTransportBarVisible &&
+            !PipRecorder.shared.playingPipViewController.contains { $0 === self }
+    }
+
     /// 新 AVPlayerItem ready 后是否自动 play。换 CDN host 等场景可临时关掉，由调用方按用户暂停状态决定是否续播。
     var autoPlayWhenReady = true
     var showsPlaybackControls = true
@@ -230,6 +238,13 @@ extension CommonPlayerViewController {
 }
 
 extension CommonPlayerViewController: AVPlayerViewControllerDelegate {
+    func playerViewController(_ playerViewController: AVPlayerViewController,
+                              willTransitionToVisibilityOfTransportBar visible: Bool,
+                              with coordinator: any AVPlayerViewControllerAnimationCoordinator)
+    {
+        isTransportBarVisible = visible
+    }
+
     @objc func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
         if let presentedViewController = UIViewController.topMostViewController() as? CommonPlayerViewController,
            presentedViewController.playerVC == playerViewController

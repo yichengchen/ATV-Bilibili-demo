@@ -262,7 +262,7 @@ class VideoPlayerViewModel {
     }
 
     func playNextFromSequence() async -> Bool {
-        guard let next = await sequenceProvider?.moveNext() else { return false }
+        guard let next = await sequenceProvider?.moveNext(), !Task.isCancelled else { return false }
         updatePlayInfo(next)
         return true
     }
