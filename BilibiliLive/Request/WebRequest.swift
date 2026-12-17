@@ -194,11 +194,11 @@ enum WebRequest {
         }
     }
 
-    static func requestIndex() {
-        requestData(url: "https://www.bilibili.com", complete: {
-            _ in
+    static func requestIndex(completion: (() -> Void)? = nil) {
+        requestData(url: "https://www.bilibili.com") { _ in
             CookieHandler.shared.backupCookies()
-        })
+            completion?()
+        }
     }
 
     static func requestPB<T: SwiftProtobuf.Message>(method: HTTPMethod = .get,

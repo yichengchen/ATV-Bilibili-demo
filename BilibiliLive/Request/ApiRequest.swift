@@ -92,7 +92,6 @@ enum ApiRequest {
             switch response.result {
             case let .success(data):
                 let json = JSON(data)
-                print(json)
                 let errorCode = json["code"].intValue
                 if errorCode != 0 {
                     if errorCode == -101 {
@@ -234,7 +233,6 @@ enum ApiRequest {
     }
 
     static func refreshToken() {
-        AF.cancelAllRequests()
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         request(EndPoint.refresh, method: .post, parameters: ["refresh_token": getToken()?.refreshToken ?? ""], decoder: decoder) {
@@ -242,9 +240,10 @@ enum ApiRequest {
             switch result {
             case var .success(res):
                 res.tokenInfo.expireDate = Date().addingTimeInterval(TimeInterval(res.tokenInfo.expiresIn))
-                let cookies = res.cookieInfo.toCookies()
-                CookieHandler.shared.saveCookie(list: cookies)
-                AccountManager.shared.updateActiveAccount(token: res.tokenInfo, cookies: cookies)
+                guard getToken()?.mid == res.tokenInfo.mid else { return }
+                let storage = CookieHandler.shared.cookieStorage
+                res.cookieInfo.toCookies().forEach { storage.setCookie($0) }
+                AccountManager.shared.updateActiveAccount(token: res.tokenInfo, cookies: storage.cookies)
             case let .failure(err):
                 print(err)
             }
