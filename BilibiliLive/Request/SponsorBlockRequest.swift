@@ -34,7 +34,7 @@ enum SponsorBlockRequest {
         case sponsor
     }
 
-    static let sponsorBlockAPI = "https://bsbsb.top/api/skipSegments/"
+    static let sponsorBlockAPI = "https://bsb.prts.cc/api/skipSegments/"
 
     static func getSkipSegments(bvid: String) async throws -> [SkipSegment] {
         class Infos: Codable {
@@ -43,7 +43,7 @@ enum SponsorBlockRequest {
         }
 
         let sha256 = SHA256.hash(data: bvid.data(using: .utf8)!)
-            .map({ String(format: "%02x", $0) }).prefix(2).joined()
+            .map({ String(format: "%02x", $0) }).prefix(4).joined()
         let parameters = ["category": Category.sponsor.rawValue]
 
         let request = AF.request(sponsorBlockAPI + sha256, parameters: parameters)
