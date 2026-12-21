@@ -76,6 +76,7 @@ class VideoDetailViewController: UIViewController {
     private var seasonId = 0
     private var aid = 0
     private var cid = 0
+    private var startsPlaybackImmediately = false
     private var initialPlayerInfo: InitialPlayerInfo?
     private var lastPlayCid: Int?
     private var lastPlayTitle: String?
@@ -165,7 +166,7 @@ class VideoDetailViewController: UIViewController {
             self?.view.setNeedsLayout()
         }.store(in: &subscriptions)
 
-        Task { await fetchData() }
+        Task { await fetchData(reusePlayerInfo: !startsPlaybackImmediately) }
     }
 
     override var preferredFocusedView: UIView? {
@@ -246,12 +247,13 @@ class VideoDetailViewController: UIViewController {
     }
 
     func present(from vc: UIViewController, direatlyEnterVideo: Bool = Settings.direatlyEnterVideo) {
+        startsPlaybackImmediately = direatlyEnterVideo
         if !direatlyEnterVideo {
             vc.present(self, animated: true)
         } else {
             vc.present(self, animated: false) { [weak self] in
                 guard let self else { return }
-                let player = self.makePlayer(playInfo: PlayInfo(aid: self.aid, cid: self.cid, epid: self.epid, seasonId: isBangumi ? self.seasonId : nil, lastPlayCid: self.lastPlayCid, playTimeInSecond: self.playTimeInSecond))
+                let player = VideoPlayerViewController(playInfo: PlayInfo(aid: self.aid, cid: self.cid, epid: self.epid, seasonId: isBangumi ? self.seasonId : nil, lastPlayCid: self.lastPlayCid, playTimeInSecond: self.playTimeInSecond))
                 self.present(player, animated: true)
             }
         }
@@ -266,7 +268,7 @@ class VideoDetailViewController: UIViewController {
         present(alertVC, animated: true, completion: nil)
     }
 
-    private func fetchData() async {
+    private func fetchData(reusePlayerInfo: Bool = true) async {
         initialPlayerInfo = nil
         scrollView.setContentOffset(.zero, animated: false)
         setNeedsFocusUpdate()
@@ -321,7 +323,9 @@ class VideoDetailViewController: UIViewController {
                 let requestedCid = cid == 0 ? data.View.cid : cid
                 let mid = AccountManager.shared.activeAccount?.profile.mid
                 let playInfo = try await WebRequest.requestPlayerInfo(aid: requestedAid, cid: requestedCid)
-                initialPlayerInfo = InitialPlayerInfo(aid: requestedAid, cid: requestedCid, mid: mid, info: playInfo)
+                if reusePlayerInfo {
+                    initialPlayerInfo = InitialPlayerInfo(aid: requestedAid, cid: requestedCid, mid: mid, info: playInfo)
+                }
                 if cid == 0 {
                     cid = playInfo.last_play_cid > 0 ? playInfo.last_play_cid : data.View.cid
                 }
