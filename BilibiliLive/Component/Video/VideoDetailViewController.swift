@@ -498,13 +498,10 @@ class VideoDetailViewController: UIViewController {
         }
     }
 
-    private func makePlayer(playInfo: PlayInfo) -> VideoPlayerViewController {
-        defer { initialPlayerInfo = nil }
-        return VideoPlayerViewController(playInfo: playInfo, initialPlayerInfo: initialPlayerInfo)
-    }
-
     @IBAction func actionPlay(_ sender: Any) {
-        let player = makePlayer(playInfo: PlayInfo(aid: aid, cid: cid, epid: epid, seasonId: seasonId, subType: subType, lastPlayCid: lastPlayCid, playTimeInSecond: playTimeInSecond, title: data?.title))
+        let playInfo = PlayInfo(aid: aid, cid: cid, epid: epid, seasonId: seasonId, subType: subType,
+                                lastPlayCid: lastPlayCid, playTimeInSecond: playTimeInSecond, title: data?.title)
+        let player = VideoPlayerViewController(playInfo: playInfo, initialPlayerInfo: initialPlayerInfo.take())
         player.data = data
         if pages.count > 0, let index = pages.firstIndex(where: { $0.cid == cid }) {
             let seq = pages.map({ PlayInfo(aid: aid, cid: $0.cid, epid: $0.epid, seasonId: seasonId, subType: subType, title: $0.part) })
@@ -609,7 +606,10 @@ extension VideoDetailViewController: UICollectionViewDelegate {
             pageCollectionView.scrollToItem(at: IndexPath(item: range.startIndex, section: 0), at: .left, animated: true)
         case pageCollectionView:
             let page = pages[indexPath.item]
-            let player = makePlayer(playInfo: PlayInfo(aid: isBangumi ? page.page : aid, cid: page.cid, epid: page.epid, seasonId: seasonId, subType: subType, lastPlayCid: lastPlayCid, playTimeInSecond: playTimeInSecond, title: page.part))
+            let playInfo = PlayInfo(aid: isBangumi ? page.page : aid, cid: page.cid, epid: page.epid,
+                                    seasonId: seasonId, subType: subType, lastPlayCid: lastPlayCid,
+                                    playTimeInSecond: playTimeInSecond, title: page.part)
+            let player = VideoPlayerViewController(playInfo: playInfo, initialPlayerInfo: initialPlayerInfo.take())
             player.data = isBangumi ? nil : data
 
             let seq = pages.map({ PlayInfo(aid: isBangumi ? $0.page : aid, cid: $0.cid, epid: $0.epid, seasonId: seasonId, subType: subType, title: $0.part) })
