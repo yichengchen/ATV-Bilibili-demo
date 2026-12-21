@@ -159,13 +159,10 @@ class VideoPlayerViewModel {
         return try? await WebRequest.requestDetailVideo(aid: aid)
     }
 
-    private func fetchPlayerInfo(for playInfo: PlayInfo, cid: Int) async -> PlayerInfo? {
-        if let initial = initialPlayerInfo.take(),
-           !playInfo.isBangumi, initial.aid == playInfo.aid, initial.cid == cid
-        {
-            return initial.info
-        }
-        return try? await WebRequest.requestPlayerInfo(aid: playInfo.aid, cid: cid)
+    private func takeInitialPlayerInfo(for playInfo: PlayInfo) -> PlayerInfo? {
+        guard let initial = initialPlayerInfo.take(), !playInfo.isBangumi,
+              initial.aid == playInfo.aid, initial.cid == playInfo.cid else { return nil }
+        return initial.info
     }
 
     private func fetchVideoData(for playInfo: PlayInfo) async throws -> PlayerDetailData {
@@ -197,12 +194,10 @@ class VideoPlayerViewModel {
 
         let aid = playInfo.aid
         let cid = playInfo.cid!
-        async let infoReq = fetchPlayerInfo(for: playInfo, cid: cid)
+        var info = takeInitialPlayerInfo(for: playInfo)
         async let detailReq = fetchVideoDetail(aid: aid, existing: existingVideoDetail)
+        let playData: VideoPlayURLInfo
         do {
-            let playData: VideoPlayURLInfo
-            var clipInfos: [VideoPlayURLInfo.ClipInfo]?
-
             if playInfo.isBangumi {
                 do {
                     playData = try await WebRequest.requestPcgPlayUrl(aid: aid, cid: cid, options: playContextMode.requestOptions)
@@ -216,36 +211,35 @@ class VideoPlayerViewModel {
                         throw err
                     }
                 }
-
-                clipInfos = playData.clip_info_list
             } else {
                 playData = try await WebRequest.requestPlayUrl(aid: aid, cid: cid, options: playContextMode.requestOptions)
             }
-
-            let info = await infoReq
-            let resolvedDetail = await detailReq
-
-            var detail = PlayerDetailData(aid: playInfo.aid, cid: playInfo.cid!, epid: playInfo.epid, seasonId: playInfo.seasonId, subType: playInfo.subType, detail: resolvedDetail, clips: clipInfos, playerInfo: info, videoPlayURLInfo: playData)
-
-            let last_play_cid = playInfo.lastPlayCid ?? info?.last_play_cid ?? 0
-            let playTimeInSecond = playInfo.playTimeInSecond ?? info?.playTimeInSecond ?? 0
-            detail.playerStartPos = resolvedPlayerStartPos(cid: cid,
-                                                           duration: playData.dash.duration,
-                                                           lastPlayCid: last_play_cid,
-                                                           playTimeInSecond: playTimeInSecond,
-                                                           playInfo: playInfo)
-
-            return detail
-
         } catch let err {
             if case let .statusFail(code, message) = err as? RequestError {
                 throw "\(code) \(message)，可能需要大会员"
-            } else if await infoReq?.is_upower_exclusive == true {
+            } else if info?.is_upower_exclusive == true {
                 throw "该视频为充电专属视频 \(err)"
             } else {
                 throw err
             }
         }
+
+        // 取流并解码成功后再请求播放器信息，避免与取流请求并发。
+        try Task.checkCancellation()
+        if info == nil {
+            info = try? await WebRequest.requestPlayerInfo(aid: aid, cid: cid)
+        }
+
+        var detail = PlayerDetailData(aid: aid, cid: cid, epid: playInfo.epid,
+                                      seasonId: playInfo.seasonId, subType: playInfo.subType,
+                                      detail: await detailReq, clips: playInfo.isBangumi ? playData.clip_info_list : nil,
+                                      playerInfo: info, videoPlayURLInfo: playData)
+        detail.playerStartPos = resolvedPlayerStartPos(cid: cid,
+                                                       duration: playData.dash.duration,
+                                                       lastPlayCid: playInfo.lastPlayCid ?? info?.last_play_cid ?? 0,
+                                                       playTimeInSecond: playInfo.playTimeInSecond ?? info?.playTimeInSecond ?? 0,
+                                                       playInfo: playInfo)
+        return detail
     }
 
     private func updatePlayInfo(_ newPlayInfo: PlayInfo) {
