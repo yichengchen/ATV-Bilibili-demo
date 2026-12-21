@@ -321,10 +321,9 @@ class VideoDetailViewController: UIViewController {
             if !isBangumi {
                 let requestedAid = aid
                 let requestedCid = cid == 0 ? data.View.cid : cid
-                let mid = AccountManager.shared.activeAccount?.profile.mid
                 let playInfo = try await WebRequest.requestPlayerInfo(aid: requestedAid, cid: requestedCid)
                 if reusePlayerInfo {
-                    initialPlayerInfo = InitialPlayerInfo(aid: requestedAid, cid: requestedCid, mid: mid, info: playInfo)
+                    initialPlayerInfo = InitialPlayerInfo(aid: requestedAid, cid: requestedCid, info: playInfo)
                 }
                 if cid == 0 {
                     cid = playInfo.last_play_cid > 0 ? playInfo.last_play_cid : data.View.cid

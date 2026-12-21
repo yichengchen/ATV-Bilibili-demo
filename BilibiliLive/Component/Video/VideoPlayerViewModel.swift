@@ -11,7 +11,6 @@ import UIKit
 struct InitialPlayerInfo {
     let aid: Int
     let cid: Int
-    let mid: Int?
     let info: PlayerInfo
 }
 
@@ -161,12 +160,10 @@ class VideoPlayerViewModel {
     }
 
     private func fetchPlayerInfo(for playInfo: PlayInfo, cid: Int) async -> PlayerInfo? {
-        if let initial = initialPlayerInfo {
-            initialPlayerInfo = nil
-            if !playInfo.isBangumi, initial.aid == playInfo.aid, initial.cid == cid,
-               initial.mid == AccountManager.shared.activeAccount?.profile.mid {
-                return initial.info
-            }
+        if let initial = initialPlayerInfo.take(),
+           !playInfo.isBangumi, initial.aid == playInfo.aid, initial.cid == cid
+        {
+            return initial.info
         }
         return try? await WebRequest.requestPlayerInfo(aid: playInfo.aid, cid: cid)
     }
