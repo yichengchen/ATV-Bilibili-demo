@@ -8,6 +8,13 @@
 import Combine
 import UIKit
 
+struct InitialPlayerInfo {
+    let aid: Int
+    let cid: Int
+    let mid: Int?
+    let info: PlayerInfo
+}
+
 struct PlayerDetailData {
     let aid: Int
     let cid: Int
@@ -42,12 +49,14 @@ class VideoPlayerViewModel {
     private let startTimeOverride: Int?
     private let startTimeOverrideContentIdentity: String
     private var videoDetail: VideoDetail?
+    private var initialPlayerInfo: InitialPlayerInfo?
     private var cancellable = Set<AnyCancellable>()
     private var loadTask: Task<Void, Never>?
     private var danmuLoadTask: Task<Void, Never>?
     private var loadGeneration = 0
 
     init(playInfo: PlayInfo,
+         initialPlayerInfo: InitialPlayerInfo? = nil,
          playMode: VideoPlayerMode = .regular,
          playContextCache: PlayContextCache? = nil,
          mediaWarmupManager: PlayerMediaWarmupManager? = nil,
@@ -55,6 +64,7 @@ class VideoPlayerViewModel {
          startTimeOverride: Int? = nil)
     {
         self.playInfo = playInfo
+        self.initialPlayerInfo = initialPlayerInfo
         self.playMode = playMode
         self.playContextCache = playContextCache
         self.mediaWarmupManager = mediaWarmupManager
@@ -150,6 +160,17 @@ class VideoPlayerViewModel {
         return try? await WebRequest.requestDetailVideo(aid: aid)
     }
 
+    private func fetchPlayerInfo(for playInfo: PlayInfo, cid: Int) async -> PlayerInfo? {
+        if let initial = initialPlayerInfo {
+            initialPlayerInfo = nil
+            if !playInfo.isBangumi, initial.aid == playInfo.aid, initial.cid == cid,
+               initial.mid == AccountManager.shared.activeAccount?.profile.mid {
+                return initial.info
+            }
+        }
+        return try? await WebRequest.requestPlayerInfo(aid: playInfo.aid, cid: cid)
+    }
+
     private func fetchVideoData(for playInfo: PlayInfo) async throws -> PlayerDetailData {
         assert(playInfo.isCidVaild)
         let existingVideoDetail = videoDetail?.View.aid == playInfo.aid ? videoDetail : nil
@@ -179,7 +200,7 @@ class VideoPlayerViewModel {
 
         let aid = playInfo.aid
         let cid = playInfo.cid!
-        async let infoReq = try? WebRequest.requestPlayerInfo(aid: aid, cid: cid)
+        async let infoReq = fetchPlayerInfo(for: playInfo, cid: cid)
         async let detailReq = fetchVideoDetail(aid: aid, existing: existingVideoDetail)
         do {
             let playData: VideoPlayURLInfo

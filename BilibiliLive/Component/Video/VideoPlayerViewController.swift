@@ -177,6 +177,7 @@ class VideoPlayerViewController: CommonPlayerViewController {
     private var feedNavigationTask: Task<Void, Never>?
 
     init(playInfo: PlayInfo,
+         initialPlayerInfo: InitialPlayerInfo? = nil,
          playMode: VideoPlayerMode = .regular,
          playContextCache: PlayContextCache? = nil,
          mediaWarmupManager: PlayerMediaWarmupManager? = nil,
@@ -188,6 +189,7 @@ class VideoPlayerViewController: CommonPlayerViewController {
         self.mediaWarmupManager = mediaWarmupManager
         self.previewMuted = previewMuted
         viewModel = VideoPlayerViewModel(playInfo: playInfo,
+                                         initialPlayerInfo: initialPlayerInfo,
                                          playMode: playMode,
                                          playContextCache: playContextCache,
                                          mediaWarmupManager: mediaWarmupManager,
