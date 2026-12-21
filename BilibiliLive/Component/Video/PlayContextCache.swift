@@ -91,23 +91,25 @@ actor PlayContextCache {
         let token = UUID()
         let task = Task<PlayContextSnapshot, Error> {
             try Task.checkCancellation()
-            async let playerInfoReq = try? WebRequest.requestPlayerInfo(aid: resolvedPlayInfo.aid, cid: resolvedPlayInfo.cid ?? 0)
+            let cid = resolvedPlayInfo.cid ?? 0
             async let detailReq = mode.includeDetail ? (try? WebRequest.requestDetailVideo(aid: resolvedPlayInfo.aid)) : nil
 
             let playURLInfo: VideoPlayURLInfo
             if resolvedPlayInfo.isBangumi {
                 playURLInfo = try await WebRequest.requestPcgPlayUrl(aid: resolvedPlayInfo.aid,
-                                                                     cid: resolvedPlayInfo.cid ?? 0,
+                                                                     cid: cid,
                                                                      options: mode.requestOptions)
             } else {
                 playURLInfo = try await WebRequest.requestPlayUrl(aid: resolvedPlayInfo.aid,
-                                                                  cid: resolvedPlayInfo.cid ?? 0,
+                                                                  cid: cid,
                                                                   options: mode.requestOptions)
             }
             try Task.checkCancellation()
+            let playerInfo = try? await WebRequest.requestPlayerInfo(aid: resolvedPlayInfo.aid, cid: cid)
+            try Task.checkCancellation()
 
-            return PlayContextSnapshot(cid: resolvedPlayInfo.cid ?? 0,
-                                       playerInfo: await playerInfoReq,
+            return PlayContextSnapshot(cid: cid,
+                                       playerInfo: playerInfo,
                                        videoPlayURLInfo: playURLInfo,
                                        detail: await detailReq)
         }
