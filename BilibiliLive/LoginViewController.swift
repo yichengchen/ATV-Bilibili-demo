@@ -159,7 +159,6 @@ class LoginViewController: UIViewController {
     func didValidationSuccess() {
         qrcodeImageView.image = nil
         AppDelegate.shared.showTabBar()
-        stopValidationTimer()
     }
 
     func loopValidation() {
@@ -172,9 +171,11 @@ class LoginViewController: UIViewController {
             case .waiting:
                 break
             case let .success(token, cookies):
-                print(token)
+                self.stopValidationTimer()
                 AccountManager.shared.registerAccount(token: token, cookies: cookies) { [weak self] _ in
-                    self?.didValidationSuccess()
+                    WebRequest.requestIndex {
+                        self?.didValidationSuccess()
+                    }
                 }
             case .fail:
                 break
