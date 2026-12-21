@@ -166,7 +166,7 @@ class VideoDetailViewController: UIViewController {
             self?.view.setNeedsLayout()
         }.store(in: &subscriptions)
 
-        Task { await fetchData(reusePlayerInfo: !startsPlaybackImmediately) }
+        Task { await fetchData(loadPlayerInfo: !startsPlaybackImmediately) }
     }
 
     override var preferredFocusedView: UIView? {
@@ -268,7 +268,7 @@ class VideoDetailViewController: UIViewController {
         present(alertVC, animated: true, completion: nil)
     }
 
-    private func fetchData(reusePlayerInfo: Bool = true) async {
+    private func fetchData(loadPlayerInfo: Bool = true) async {
         initialPlayerInfo = nil
         scrollView.setContentOffset(.zero, animated: false)
         setNeedsFocusUpdate()
@@ -318,13 +318,11 @@ class VideoDetailViewController: UIViewController {
                     updatePlayProgressIfNeeded(progress: info.user_status?.progress, episode: epi)
                 }
             }
-            if !isBangumi {
+            if !isBangumi, loadPlayerInfo {
                 let requestedAid = aid
                 let requestedCid = cid == 0 ? data.View.cid : cid
                 let playInfo = try await WebRequest.requestPlayerInfo(aid: requestedAid, cid: requestedCid)
-                if reusePlayerInfo {
-                    initialPlayerInfo = InitialPlayerInfo(aid: requestedAid, cid: requestedCid, info: playInfo)
-                }
+                initialPlayerInfo = InitialPlayerInfo(aid: requestedAid, cid: requestedCid, info: playInfo)
                 if cid == 0 {
                     cid = playInfo.last_play_cid > 0 ? playInfo.last_play_cid : data.View.cid
                 }
@@ -333,6 +331,8 @@ class VideoDetailViewController: UIViewController {
                     lastPlayCid = playInfo.last_play_cid
                     lastPlayTitle = page.part
                 }
+            } else if !isBangumi, cid == 0 {
+                cid = data.View.cid
             }
             update(with: data)
         } catch let err {
