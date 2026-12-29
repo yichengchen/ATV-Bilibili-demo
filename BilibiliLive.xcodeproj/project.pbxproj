@@ -39,6 +39,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A71CCACA8715491798A01C01 /* CompilationCache.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CompilationCache.xcconfig; sourceTree = "<group>"; };
 		F9B57350260F5F7400771ED5 /* BilibiliLive.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BilibiliLive.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -84,6 +85,7 @@
 		F9B57347260F5F7400771ED5 = {
 			isa = PBXGroup;
 			children = (
+				A71CCACA8715491798A01C01 /* CompilationCache.xcconfig */,
 				4930B8FD2D686DC30074E861 /* BilibiliLive */,
 				F9B57351260F5F7400771ED5 /* Products */,
 			);
@@ -233,6 +235,7 @@
 /* Begin XCBuildConfiguration section */
 		F9B57360260F5F7600771ED5 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A71CCACA8715491798A01C01 /* CompilationCache.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
@@ -295,6 +298,7 @@
 		};
 		F9B57361260F5F7600771ED5 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A71CCACA8715491798A01C01 /* CompilationCache.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;

@@ -1,0 +1,17 @@
+// Keep the CAS outside each worktree's DerivedData.
+COMPILATION_CACHE_CAS_PATH = $(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+CLANG_ENABLE_COMPILE_CACHE = YES
+SWIFT_ENABLE_COMPILE_CACHE = YES
+
+// Map SDK, toolchain, products, intermediates and each target's source root.
+CLANG_ENABLE_PREFIX_MAPPING = YES
+SWIFT_ENABLE_PREFIX_MAPPING = YES
+CLANG_ENABLE_PROJECT_PREFIX_MAPPING = YES
+SWIFT_ENABLE_PROJECT_PREFIX_MAPPING = YES
+
+// Swift packages also reference the enclosing checkout as their working directory.
+ATV_WORKTREE_ROOT = $(WORKSPACE_DIR:dir:standardizepath)
+// Generated SwiftPM module maps live outside the per-target intermediates.
+ATV_PREFIX_MAPPINGS = "$(ATV_WORKTREE_ROOT)=/^atv" "$(OBJROOT)=/^objects"
+CLANG_OTHER_PREFIX_MAPPINGS = $(ATV_PREFIX_MAPPINGS)
+SWIFT_OTHER_PREFIX_MAPPINGS = $(ATV_PREFIX_MAPPINGS)
